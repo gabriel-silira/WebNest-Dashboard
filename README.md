@@ -4,7 +4,7 @@ Dashboard privada de análise do Instagram desenvolvida para centralizar métric
 
 O projeto combina uma interface responsiva em React com autenticação, armazenamento e funções server-side do Supabase. Os dados reais são consultados pela API oficial do Instagram/Meta e somente o proprietário configurado no backend pode acessá-los.
 
-Versão 1.0.5
+Versão 1.0.6
 
 > A aplicação é de uso privado. Este repositório apresenta a implementação para fins de portfólio, mas não fornece acesso aos dados reais nem às credenciais de produção.
 
@@ -29,6 +29,7 @@ Versão 1.0.5
 - **Configurações da conta:** nome de exibição, usuário do Instagram e preferências locais.
 - **Temas claro e escuro:** aparência persistida no navegador.
 - **Interface responsiva:** navegação adaptada para desktop, tablet e celular.
+- **Desempenho:** as páginas e os gráficos são carregados sob demanda. Visão geral, Métricas e Publicações reutilizam os dados do mesmo período por até 60 segundos em memória durante a sessão. O botão **Atualizar** em Publicações força uma nova consulta.
 - **Testes de segurança:** cobertura automatizada das regras de sessão e autorização do proprietário.
 
 ---

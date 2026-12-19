@@ -3,12 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import Sidebar from './components/Sidebar.jsx';
 import Logo from './components/Logo.jsx';
 import Auth from './pages/Auth.jsx';
-import Metrics from './pages/Metrics.jsx';
-import Overview from './pages/Overview.jsx';
-import Placeholder from './pages/Placeholder.jsx';
-import Publications from './pages/Publications.jsx';
+import DashboardContent from './components/DashboardContent.jsx';
 import ResetPassword from './pages/ResetPassword.jsx';
-import Settings from './pages/Settings.jsx';
 import { supabase } from './lib/supabase.js';
 import {
   clearRecoverySession,
@@ -223,8 +219,6 @@ export default function App() {
     );
   }
 
-  const activeItem = NAV_ITEMS.find((item) => item.id === activeId);
-
   return (
     <div className="app">
       <header className="mobilebar">
@@ -262,32 +256,18 @@ export default function App() {
 
       <main className="main" id="conteudo">
         <div className="content">
-          {activeId === 'visao-geral' ? (
-            <Overview
-              account={account}
-              status={status}
-              onConnectionStatus={setInstagramStatus}
-            />
-          ) : activeId === 'publicacoes' ? (
-            <Publications account={account} />
-          ) : activeId === 'metricas' ? (
-            <Metrics account={account} />
-          ) : activeId === 'configuracoes' ? (
-            <Settings
-              account={account}
-              connectionStatus={instagramStatus}
-              onAccountUpdate={(user) => {
-                setSession((currentSession) =>
-                  currentSession
-                    ? { ...currentSession, user }
-                    : currentSession,
-                );
-                setInstagramStatus('connected');
-              }}
-            />
-          ) : (
-            <Placeholder title={activeItem.label} />
-          )}
+          <DashboardContent
+            key={session.user.id}
+            activeId={activeId}
+            account={account}
+            status={status}
+            connectionStatus={instagramStatus}
+            onConnectionStatus={setInstagramStatus}
+            onAccountUpdate={(user) => {
+              setSession((current) => current ? { ...current, user } : current);
+              setInstagramStatus('connected');
+            }}
+          />
         </div>
       </main>
     </div>

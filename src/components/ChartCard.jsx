@@ -1,4 +1,4 @@
-
+import { memo } from 'react';
 import {
   Area,
   AreaChart,
@@ -36,7 +36,7 @@ function ChartTooltip({ active, payload, label, unit }) {
   );
 }
 
-export default function ChartCard({
+function ChartCard({
   id,
   title,
   description,
@@ -148,3 +148,5 @@ export default function ChartCard({
     </article>
   );
 }
+
+export default memo(ChartCard);

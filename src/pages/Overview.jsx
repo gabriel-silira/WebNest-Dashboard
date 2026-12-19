@@ -1,26 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { ArrowRight } from 'lucide-react';
 import PageHeader from '../components/PageHeader.jsx';
 import MetricDetailCard from '../components/MetricDetailCard.jsx';
 import ChartCard from '../components/ChartCard.jsx';
 import PostsTable from '../components/PostsTable.jsx';
 import StatePanel from '../components/StatePanel.jsx';
-import { supabase } from '../lib/supabase.js';
-import { insightMetric, PERIOD_DAYS } from '../lib/insights.js';
-
-function normalizeHistory(history) {
-  if (!Array.isArray(history)) return [];
-
-  return history
-    .filter(
-      (point) =>
-        typeof point.date === 'string' &&
-        point.value !== null && point.value !== undefined &&
-        Number.isFinite(Number(point.value)),
-    )
-    .map((point) => ({ date: point.date, value: Number(point.value) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-}
+import { insightMetric, normalizeHistory } from '../lib/insights.js';
 
 function normalizePosts(media) {
   if (!Array.isArray(media)) return [];
@@ -48,58 +33,9 @@ function normalizePosts(media) {
     }));
 }
 
-// status continua disponível para pré-visualizar estados por ?state=.
-export default function Overview({ account, status, onConnectionStatus }) {
-  const [periodId, setPeriodId] = useState('30d');
-  const [instagram, setInstagram] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reloadVersion, setReloadVersion] = useState(0);
-  const periodDays = PERIOD_DAYS[periodId];
-
-  useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-
-    async function loadOverview() {
-      setLoading(true);
-      setError('');
-      setInstagram(null);
-
-      try {
-        const { data, error: functionError } = await supabase.functions.invoke(
-          'instagram-insights',
-          { body: { periodDays }, signal: controller.signal },
-        );
-
-        if (!active) return;
-        if (functionError) throw functionError;
-        if (data?.error) throw new Error(data.error);
-        if (!data?.profile) {
-          throw new Error('A API não retornou os dados do perfil do Instagram.');
-        }
-
-        setInstagram(data);
-      } catch (loadError) {
-        if (!active) return;
-        console.error('Falha ao carregar a visão geral:', loadError);
-        setError(
-          loadError instanceof Error
-            ? loadError.message
-            : 'Não foi possível carregar os dados do Instagram.',
-        );
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-
-    loadOverview();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [periodDays, reloadVersion]);
-
+export default function Overview({
+  account, instagram, loading, currentStatus, refresh, periodId, periodDays, onPeriodChange,
+}) {
   const reachHistory = useMemo(
     () => normalizeHistory(instagram?.reachHistory),
     [instagram],
@@ -171,18 +107,12 @@ export default function Overview({ account, status, onConnectionStatus }) {
     },
   ];
 
-  const forcedStatus = status && status !== 'demo' ? status : null;
-  const currentStatus = forcedStatus ?? (loading ? 'loading' : error ? 'error' : 'connected');
-
-  useEffect(() => {
-    onConnectionStatus?.(currentStatus);
-  }, [currentStatus, onConnectionStatus]);
   return (
     <>
       <PageHeader
         account={account}
         period={periodId}
-        onPeriodChange={setPeriodId}
+        onPeriodChange={onPeriodChange}
         status={currentStatus}
       />
 
@@ -191,7 +121,7 @@ export default function Overview({ account, status, onConnectionStatus }) {
       ) : currentStatus === 'error' ? (
         <StatePanel
           variant="error"
-          action={{ label: 'Tentar novamente', onClick: () => setReloadVersion((version) => version + 1) }}
+          action={{ label: 'Tentar novamente', onClick: refresh }}
         />
       ) : currentStatus === 'no-account' ? (
         <StatePanel variant="no-account" />

@@ -80,12 +80,13 @@ Deno.serve(async (req: Request) => {
     });
 
     const accessToken = authorization.slice("Bearer ".length).trim();
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser(accessToken);
-    const { data: claimsData, error: claimsError } =
-      await supabase.auth.getClaims(accessToken);
+    const [
+      { data: { user }, error: authError },
+      { data: claimsData, error: claimsError },
+    ] = await Promise.all([
+      supabase.auth.getUser(accessToken),
+      supabase.auth.getClaims(accessToken),
+    ]);
 
     if (
       authError || !user || claimsError ||
@@ -126,37 +127,13 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // 1. Consultar o perfil do Instagram.
+    // As duas rotas /me dependem apenas do token do Instagram.
     const profileUrl = new URL(`${API_BASE}/me`);
     profileUrl.searchParams.set(
       "fields",
       "user_id,username,account_type,media_count,followers_count",
     );
 
-    const profileResponse = await fetch(profileUrl, {
-      headers: {
-        Authorization: `Bearer ${instagramToken}`,
-      },
-    });
-
-    const profile = await readJson(profileResponse);
-
-    if (!profileResponse.ok || !profile?.user_id) {
-      console.error(
-        "Falha ao consultar perfil:",
-        profile?.error?.code,
-      );
-
-      return jsonResponse(
-        {
-          error: "Não foi possível consultar o perfil do Instagram.",
-          code: profile?.error?.code ?? null,
-        },
-        502,
-      );
-    }
-
-    // 2. Consultar as publicações.
     const mediaUrl = new URL(`${API_BASE}/me/media`);
     mediaUrl.searchParams.set(
       "fields",
@@ -174,13 +151,30 @@ Deno.serve(async (req: Request) => {
     );
     mediaUrl.searchParams.set("limit", "12");
 
-    const mediaResponse = await fetch(mediaUrl, {
-      headers: {
-        Authorization: `Bearer ${instagramToken}`,
-      },
-    });
+    const headers = { Authorization: `Bearer ${instagramToken}` };
+    const [profileResponse, mediaResponse] = await Promise.all([
+      fetch(profileUrl, { headers }),
+      fetch(mediaUrl, { headers }),
+    ]);
+    const [profile, mediaResult] = await Promise.all([
+      readJson(profileResponse),
+      readJson(mediaResponse),
+    ]);
 
-    const mediaResult = await readJson(mediaResponse);
+    if (!profileResponse.ok || !profile?.user_id) {
+      console.error(
+        "Falha ao consultar perfil:",
+        profile?.error?.code,
+      );
+
+      return jsonResponse(
+        {
+          error: "Não foi possível consultar o perfil do Instagram.",
+          code: profile?.error?.code ?? null,
+        },
+        502,
+      );
+    }
 
     if (!mediaResponse.ok) {
       console.error(
@@ -203,13 +197,81 @@ Deno.serve(async (req: Request) => {
 
     const range = insightRange(periodDays, new Date());
 
+    const { today } = range;
+    const ownerUserId = user.id;
+    async function loadFollowersHistory() {
+      // A leitura precisa incluir a gravação do dia.
+      let followersHistory: Array<{
+        date: string;
+        value: number;
+      }> = [];
+
+      let followersHistoryError: string | null = null;
+
+      const followersCount = Number(profile.followers_count);
+
+      if (Number.isFinite(followersCount) && followersCount >= 0) {
+        const { error: saveHistoryError } = await historyClient
+          .from("instagram_followers_history")
+          .upsert(
+            {
+              user_id: ownerUserId,
+              snapshot_date: today,
+              followers_count: followersCount,
+            },
+            {
+              onConflict: "user_id,snapshot_date",
+            },
+          );
+
+        if (saveHistoryError) {
+          console.error(
+            "Não foi possível salvar o histórico de seguidores:",
+            saveHistoryError.message,
+          );
+
+          followersHistoryError =
+            "Não foi possível salvar o histórico de seguidores.";
+        }
+      } else {
+        followersHistoryError =
+          "A API não retornou uma quantidade válida de seguidores.";
+      }
+
+      const { data: historyRows, error: readHistoryError } =
+        await historyClient
+          .from("instagram_followers_history")
+          .select("snapshot_date, followers_count")
+          .eq("user_id", ownerUserId)
+          .gte("snapshot_date", range.sinceDate)
+          .lte("snapshot_date", today)
+          .order("snapshot_date", { ascending: true });
+
+      if (readHistoryError) {
+        console.error(
+          "Não foi possível consultar o histórico de seguidores:",
+          readHistoryError.message,
+        );
+
+        followersHistoryError =
+          "Não foi possível consultar o histórico de seguidores.";
+      } else {
+        followersHistory = (historyRows ?? []).map((row) => ({
+          date: row.snapshot_date,
+          value: row.followers_count,
+        }));
+      }
+
+      return { followersHistory, followersHistoryError };
+    }
+
     // Cada métrica é isolada: uma restrição da Meta não oculta as demais.
     // total_value representa o intervalo inteiro; values é uma série diária.
-    const results = await Promise.all(CARD_METRICS.map(async (metric) => {
+    const metricRequests = CARD_METRICS.map(async (metric) => {
       try {
         const response = await fetch(
           insightUrl(API_BASE, profile.user_id, metric, range),
-          { headers: { Authorization: `Bearer ${instagramToken}` } },
+          { headers },
         );
         const result = await readJson(response);
 
@@ -231,7 +293,16 @@ Deno.serve(async (req: Request) => {
         );
         return { metric, value: null, error: true };
       }
-    }));
+    });
+
+    // Gráficos e totais não precisam esperar pelo histórico de seguidores.
+    const reachUrl = insightUrl(API_BASE, profile.user_id, "reach_history", range);
+    const [results, reachResponse, { followersHistory, followersHistoryError }] =
+      await Promise.all([
+        Promise.all(metricRequests),
+        fetch(reachUrl, { headers }),
+        loadFollowersHistory(),
+      ]);
 
     const insights = results
       .filter((result) => result.value !== null)
@@ -249,22 +320,13 @@ Deno.serve(async (req: Request) => {
       ? "Não foi possível consultar os Insights da Meta."
       : null;
 
-    // 4. Consultar o histórico diário de alcance.
+    // Histórico diário de alcance.
     let reachHistory: Array<{
       date: string;
       value: number;
     }> = [];
 
     let reachHistoryError: string | null = null;
-
-    const { today } = range;
-    const reachUrl = insightUrl(API_BASE, profile.user_id, "reach_history", range);
-
-    const reachResponse = await fetch(reachUrl, {
-      headers: {
-        Authorization: `Bearer ${instagramToken}`,
-      },
-    });
 
     const reachResult = await readJson(reachResponse);
 
@@ -313,70 +375,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // 5. Registrar o total atual de seguidores.
-    let followersHistory: Array<{
-      date: string;
-      value: number;
-    }> = [];
-
-    let followersHistoryError: string | null = null;
-
-    const followersCount = Number(profile.followers_count);
-
-    if (Number.isFinite(followersCount) && followersCount >= 0) {
-      const { error: saveHistoryError } = await historyClient
-        .from("instagram_followers_history")
-        .upsert(
-          {
-            user_id: user.id,
-            snapshot_date: today,
-            followers_count: followersCount,
-          },
-          {
-            onConflict: "user_id,snapshot_date",
-          },
-        );
-
-      if (saveHistoryError) {
-        console.error(
-          "Não foi possível salvar o histórico de seguidores:",
-          saveHistoryError.message,
-        );
-
-        followersHistoryError =
-          "Não foi possível salvar o histórico de seguidores.";
-      }
-    } else {
-      followersHistoryError =
-        "A API não retornou uma quantidade válida de seguidores.";
-    }
-
-    // 6. Buscar o histórico de seguidores do período.
-    const { data: historyRows, error: readHistoryError } =
-      await historyClient
-        .from("instagram_followers_history")
-        .select("snapshot_date, followers_count")
-        .eq("user_id", user.id)
-        .gte("snapshot_date", range.sinceDate)
-        .lte("snapshot_date", today)
-        .order("snapshot_date", { ascending: true });
-
-    if (readHistoryError) {
-      console.error(
-        "Não foi possível consultar o histórico de seguidores:",
-        readHistoryError.message,
-      );
-
-      followersHistoryError =
-        "Não foi possível consultar o histórico de seguidores.";
-    } else {
-      followersHistory = (historyRows ?? []).map((row) => ({
-        date: row.snapshot_date,
-        value: row.followers_count,
-      }));
-    }
-
-    // 7. Devolver os dados ao Dashboard.
     return jsonResponse({
       profile,
       media,

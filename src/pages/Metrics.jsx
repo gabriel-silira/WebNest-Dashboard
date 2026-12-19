@@ -1,12 +1,9 @@
-
-import { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { useMemo } from 'react';
 import PeriodSelect from '../components/PeriodSelect.jsx';
 import ChartCard from '../components/ChartCard.jsx';
 import MetricDetailCard from '../components/MetricDetailCard.jsx';
 import { formatNumber } from '../utils/format.js';
-import { insightMetric, PERIOD_DAYS } from '../lib/insights.js';
-import '../styles/components.css';
+import { insightMetric, normalizeHistory } from '../lib/insights.js';
 
 const descriptions = {
   followers: 'Total atual de seguidores da conta.',
@@ -16,102 +13,11 @@ const descriptions = {
   engaged: 'Contas que interagiram no período selecionado.',
 };
 
-export default function Metrics({ account }) {
-  const [periodId, setPeriodId] = useState('30d');
-  const [instagram, setInstagram] = useState(null);
-  const [instagramLoading, setInstagramLoading] = useState(true);
-  const [instagramError, setInstagramError] = useState('');
-
-  const periodDays = PERIOD_DAYS[periodId];
-
-  useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-
-    async function loadInstagram() {
-      setInstagramLoading(true);
-      setInstagramError('');
-      setInstagram(null);
-
-      try {
-        const { data, error } = await supabase.functions.invoke(
-          'instagram-insights',
-          {
-            body: { periodDays },
-            signal: controller.signal,
-          },
-        );
-
-        if (!active) return;
-
-        if (error) {
-          console.error('Erro na Edge Function:', error);
-          setInstagramError(
-            'Não foi possível carregar os dados do Instagram.',
-          );
-          return;
-        }
-
-        if (data?.error) {
-          setInstagramError(data.error);
-          return;
-        }
-
-        if (!data?.profile) {
-          setInstagramError(
-            'A API não retornou os dados do perfil.',
-          );
-          return;
-        }
-
-        setInstagram(data);
-      } catch (error) {
-        if (!active) return;
-
-        console.error('Erro ao carregar o Instagram:', error);
-        setInstagramError('Ocorreu um erro inesperado.');
-      } finally {
-        if (active) setInstagramLoading(false);
-      }
-    }
-
-    loadInstagram();
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [periodDays]);
-
-  const reachHistory = Array.isArray(instagram?.reachHistory)
-    ? [...instagram.reachHistory]
-        .filter(
-          (point) =>
-            typeof point.date === 'string' &&
-            point.value !== null && point.value !== undefined &&
-            Number.isFinite(Number(point.value)),
-        )
-        .map((point) => ({
-          date: point.date,
-          value: Number(point.value),
-        }))
-        .sort((a, b) => a.date.localeCompare(b.date))
-    : [];
-
-  const followersHistory = Array.isArray(instagram?.followersHistory)
-    ? [...instagram.followersHistory]
-        .filter(
-          (point) =>
-            typeof point.date === 'string' &&
-            point.value !== null && point.value !== undefined &&
-            Number.isFinite(Number(point.value)),
-        )
-        .map((point) => ({
-          date: point.date,
-          value: Number(point.value),
-        }))
-        .sort((a, b) => a.date.localeCompare(b.date))
-    : [];
+export default function Metrics({
+  account, instagram, loading: instagramLoading, error: instagramError, periodId, periodDays, onPeriodChange,
+}) {
+  const reachHistory = useMemo(() => normalizeHistory(instagram?.reachHistory), [instagram]);
+  const followersHistory = useMemo(() => normalizeHistory(instagram?.followersHistory), [instagram]);
 
   const realMetrics = [
     {
@@ -154,7 +60,7 @@ export default function Metrics({ account }) {
   // Taxa por publicação: (curtidas + comentários) / seguidores atuais * 100.
   // A API retorna apenas as 12 publicações mais recentes; o gráfico usa as que
   // estão dentro do período selecionado e têm contagens numéricas disponíveis.
-  const engagementSeries = (() => {
+  const engagementSeries = useMemo(() => {
     const followers = Number(instagram?.profile?.followers_count);
 
     if (!Number.isFinite(followers) || followers <= 0) return [];
@@ -187,7 +93,7 @@ export default function Metrics({ account }) {
         ),
       }))
       .sort((a, b) => a.date.localeCompare(b.date));
-  })();
+  }, [instagram, periodDays]);
 
   const engagementDescription = instagramLoading
     ? 'Carregando publicações do Instagram...'
@@ -214,7 +120,7 @@ export default function Metrics({ account }) {
           <PeriodSelect
             id="metrics-period"
             value={periodId}
-            onChange={setPeriodId}
+            onChange={onPeriodChange}
           />
         </div>
       </div>

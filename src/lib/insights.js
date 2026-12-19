@@ -18,3 +18,17 @@ export function insightMetric(data, name, periodDays, loading = false) {
     ? { value, status: 'available' }
     : { value: null, status: 'unavailable' };
 }
+
+export function normalizeHistory(history) {
+  if (!Array.isArray(history)) return [];
+
+  return history
+    .filter(
+      (point) =>
+        typeof point.date === 'string' &&
+        point.value !== null && point.value !== undefined &&
+        Number.isFinite(Number(point.value)),
+    )
+    .map((point) => ({ date: point.date, value: Number(point.value) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}

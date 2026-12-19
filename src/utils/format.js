@@ -1,6 +1,9 @@
 const numberFmt = new Intl.NumberFormat('pt-BR');
 const compactFmt = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
 const oneDecimal = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+const shortDate = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short' });
+const longDate = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long' });
+const dateWithYear = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
 
 // 'YYYY-MM-DD' -> Date ao meio-dia (evita deslocamento de fuso)
 const toDate = (iso) => new Date(`${iso}T12:00:00`);
@@ -24,13 +27,11 @@ export function formatChange({ value, unit }) {
   return `${sign}${abs}${unit === 'pp' ? ' p.p.' : '%'}`;
 }
 
-export const formatShortDate = (iso) =>
-  toDate(iso).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+function formatDate(iso, formatter) {
+  const date = toDate(iso);
+  return Number.isNaN(date.getTime()) ? '—' : formatter.format(date);
+}
 
-export const formatLongDate = (iso) =>
-  toDate(iso).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' });
-
-export const formatDateWithYear = (iso) =>
-  toDate(iso)
-    .toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' })
-    .replaceAll('.', '');
+export const formatShortDate = (iso) => formatDate(iso, shortDate).replace('.', '');
+export const formatLongDate = (iso) => formatDate(iso, longDate);
+export const formatDateWithYear = (iso) => formatDate(iso, dateWithYear).replaceAll('.', '');

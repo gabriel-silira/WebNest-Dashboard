@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Search,
   Heart,
@@ -9,8 +9,6 @@ import {
   LayoutGrid,
   RefreshCw,
 } from 'lucide-react';
-
-import { supabase } from '../lib/supabase';
 
 const FILTERS = [
   { id: 'todos', label: 'Todos', icon: LayoutGrid },
@@ -65,13 +63,14 @@ function normalizePost(post) {
   return {
     id: post.id,
     title: post.caption?.trim() || 'Esta publicação não possui legenda.',
-    caption: post.caption?.trim() || '',
     type: getPostType(post.media_type),
-    date: post.timestamp,
+    date: formatDate(post.timestamp),
     likes: post.like_count,
     comments: post.comments_count,
     permalink: post.permalink,
-    imageUrl: post.media_url ?? post.thumbnail_url ?? null,
+    imageUrl: post.media_type === 'VIDEO'
+      ? post.thumbnail_url || null
+      : post.media_url || post.thumbnail_url || null,
   };
 }
 
@@ -86,73 +85,20 @@ function StatePanel({ icon: Icon, title, description, action }) {
   );
 }
 
-export default function Publications({ account }) {
+export default function Publications({ account, instagram, loading, error: errorMessage, refresh }) {
   const [filter, setFilter] = useState('todos');
   const [search, setSearch] = useState('');
-  const [posts, setPosts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
-
-  const loadPublications = useCallback(async () => {
-    setLoading(true);
-    setErrorMessage('');
-
-    try {
-      const { data, error } = await supabase.functions.invoke(
-        'instagram-insights',
-        {
-          body: { periodDays: 30 },
-        },
-      );
-
-      if (error) {
-        console.error('Erro ao carregar publicações do Instagram:', error);
-        throw new Error(
-          'Não foi possível carregar as publicações do Instagram. Tente novamente.',
-        );
-      }
-
-      if (data?.error) {
-        throw new Error(data.error);
-      }
-
-      if (!data?.profile) {
-        throw new Error('A API não retornou os dados do perfil do Instagram.');
-      }
-
-      setPosts(Array.isArray(data.media) ? data.media.map(normalizePost) : []);
-    } catch (error) {
-      console.error('Falha ao carregar a página Publicações:', error);
-      setErrorMessage(
-        error instanceof Error
-          ? error.message
-          : 'Ocorreu um erro inesperado ao carregar as publicações.',
-      );
-      setPosts([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      loadPublications();
-    }, 0);
-
-    return () => window.clearTimeout(timeoutId);
-  }, [loadPublications]);
+  const posts = useMemo(
+    () => Array.isArray(instagram?.media) ? instagram.media.map(normalizePost) : [],
+    [instagram],
+  );
 
   const filteredPosts = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('pt-BR');
 
     return posts.filter((post) => {
       const matchesType = filter === 'todos' || post.type === filter;
-      const searchableText = `${post.title} ${post.caption}`.toLocaleLowerCase(
-        'pt-BR',
-      );
-      const matchesSearch = searchableText.includes(query);
-
-      return matchesType && matchesSearch;
+      return matchesType && (!query || post.title.toLocaleLowerCase('pt-BR').includes(query));
     });
   }, [posts, filter, search]);
 
@@ -179,7 +125,7 @@ export default function Publications({ account }) {
     <button
       className="filter-button"
       type="button"
-      onClick={loadPublications}
+      onClick={refresh}
       disabled={loading}
     >
       <RefreshCw
@@ -280,7 +226,7 @@ export default function Publications({ account }) {
               <button
                 className="filter-button is-active"
                 type="button"
-                onClick={loadPublications}
+                onClick={refresh}
               >
                 <RefreshCw size={16} aria-hidden="true" />
                 Tentar novamente
@@ -296,7 +242,7 @@ export default function Publications({ account }) {
               <button
                 className="filter-button"
                 type="button"
-                onClick={loadPublications}
+                onClick={refresh}
               >
                 <RefreshCw size={16} aria-hidden="true" />
                 Atualizar
@@ -330,7 +276,7 @@ export default function Publications({ account }) {
                   <h2>{post.title}</h2>
                   <div className="publication-meta">
                     <span>{typeLabels[post.type]}</span>
-                    <span>{formatDate(post.date)}</span>
+                    <span>{post.date}</span>
                   </div>
                   {post.permalink && (
                     <a
